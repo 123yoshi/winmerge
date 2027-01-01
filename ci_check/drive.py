@@ -18,6 +18,12 @@ def windows(pid):
     u.EnumWindows(ENUM(f), 0); return r
 def send(h, msg, a=0, b=0, ms=8000):
     res = ctypes.c_size_t(); return u.SendMessageTimeoutW(h, msg, a, b, 2, ms, ctypes.byref(res))
+class GUITHREADINFO(ctypes.Structure):
+    _fields_ = [('cbSize', w.DWORD), ('flags', w.DWORD)] + [(n, w.HWND) for n in ('hwndActive', 'hwndFocus', 'hwndCapture', 'hwndMenuOwner', 'hwndMoveSize', 'hwndCaret')] + [('rcCaret', w.RECT)]
+def typed(main, chars):   # the characters go to the window that has the focus, like the keys
+    g = GUITHREADINFO(); g.cbSize = ctypes.sizeof(g); u.GetGUIThreadInfo(u.GetWindowThreadProcessId(main, None), ctypes.byref(g))
+    print('   focus:', cls(g.hwndFocus) if g.hwndFocus else None, end='')
+    for c in chars: send(g.hwndFocus, 0x102, ord(c), 1)
 def scenario(name, left, right, steps, ext='.txt'):
     d = out / name; d.mkdir(exist_ok=True); l, r = d / ('left' + ext), d / ('right' + ext); l.write_bytes(left.encode()); r.write_bytes(right.encode())
     p = subprocess.Popen([str(exe), '/noprefs', '/e', str(l), str(r)]); main = None
@@ -30,7 +36,9 @@ def scenario(name, left, right, steps, ext='.txt'):
     done = []
     for s in steps:
         if p.poll() is not None: break
-        send(main, 0x111, C[s]); send(main, 0); time.sleep(0.25); done.append(s)
+        if s.startswith('TYPE '): typed(main, s[5:])
+        else: send(main, 0x111, C[s])
+        send(main, 0); time.sleep(0.25); done.append(s)
     time.sleep(1.0); code = p.poll()
     boxes = [(cls(h), text(h)) for h in windows(p.pid) if h != main] if code is None else []
     print(f'{name:34s} ' + (f'ENDED with {code & 0xffffffff:#x} after {done[-1]}' if code is not None else 'running') + f' | left file now {l.read_bytes().decode()!r}' + (f' | other windows {boxes}' if boxes else ''), flush=True)
@@ -40,11 +48,10 @@ L, R = 'aaa\r\nabcdefg', 'aaa\r\nabcdefg\r\nbbb\r\nccc\r\n'
 print(exe, 'version', subprocess.run(['powershell', '-c', f"(Get-Item '{exe}').VersionInfo.FileVersion"], capture_output=True, text=True).stdout.strip())
 at = lambda n: ['BEGIN', 'DOWN'] + ['RIGHT'] * n
 for again in (1, 2):
-    scenario(f'select_cdefg_{again}', L, R, at(2) + ['SELDOWN', 'DELETE', 'UNDO', 'REDO', 'SAVE'])
-    scenario(f'select_efg_{again}', L, R, at(4) + ['SELDOWN', 'DELETE', 'UNDO', 'REDO', 'SAVE'])
+    scenario(f'type_then_delete_in_ghost_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'TYPE x', 'DOWN', 'DOWN', 'DELETE', 'UNDO', 'UNDO', 'SAVE'])
+    scenario(f'type_and_save_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'TYPE x', 'SAVE'])
+    scenario(f'type_undo_and_save_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'TYPE x', 'UNDO', 'SAVE'])
     scenario(f'delete_at_the_end_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'DELETE', 'UNDO', 'REDO', 'SAVE'])
-    scenario(f'edit_then_delete_in_ghost_{again}', L, R, at(6) + ['DELETE', 'DOWN', 'DOWN', 'DELETE', 'UNDO', 'UNDO', 'SAVE'])
-scenario('only_the_first_deletion', L, R, at(2) + ['SELDOWN', 'DELETE', 'SAVE'])
 # the table compare: rows in the report
 q = '1,5" pipe,a\r\n2,6" pipe,b\r\n3,elbow,c\r\n4,7" pipe,d\r\n'
 ok = '1,"5"" pipe",a\r\n2,"x\r\ny",b\r\n3,"p,q",c\r\n'
