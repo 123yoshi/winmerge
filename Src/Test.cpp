@@ -949,4 +949,273 @@ TEST(FileMenu, OpenProject3)
 		pFrame->PostMessage(WM_CLOSE);
 }
 
+// ---------------------------------------------------------------------------
+// Only for the check branch
+#include <fstream>
+#include <crtdbg.h>
+namespace
+{
+struct NoDialogs
+{
+	NoDialogs()
+	{
+		for (int type : { _CRT_WARN, _CRT_ERROR, _CRT_ASSERT })
+		{
+			_CrtSetReportMode(type, _CRTDBG_MODE_FILE);
+			_CrtSetReportFile(type, _CRTDBG_FILE_STDERR);
+		}
+	}
+} noDialogs;
+
+struct ViewAccess : CMergeEditView
+{
+	using CCrystalTextView::TextToClient;
+	using CCrystalTextView::ClientToText;
+	using CCrystalTextView::CalculateActualOffset;
+	using CCrystalTextView::ApproxActualOffset;
+	using CCrystalTextView::ExpandChars;
+	using CCrystalTextView::GetSubLines;
+	using CCrystalTextView::CharPosToPoint;
+	using CCrystalTextView::AutoFitColumn;
+};
+
+String TempFile(const wchar_t* name)
+{
+	wchar_t dir[MAX_PATH];
+	GetTempPathW(MAX_PATH, dir);
+	return String(dir) + name;
+}
+
+CMergeDoc* OpenTexts(const wchar_t* ext, const std::string& left, const std::string& right)
+{
+	NoDialogs again;
+	PathContext tFiles = { TempFile((L"check_left" + String(ext)).c_str()), TempFile((L"check_right" + String(ext)).c_str()) };
+	std::ofstream(tFiles[0].c_str(), std::ios::binary) << left;
+	std::ofstream(tFiles[1].c_str(), std::ios::binary) << right;
+	EXPECT_TRUE(GetMainFrame()->DoFileOrFolderOpen(&tFiles));
+	return dynamic_cast<CMergeDoc*>(GetMainFrame()->GetActiveFrame()->GetActiveDocument());
+}
+
+void CloseWithoutQuestion(CMergeDoc* pDoc)
+{
+	for (int i = 0; i < 2; ++i)
+		pDoc->m_ptBuf[i]->SetModified(false);
+	GetMainFrame()->GetActiveFrame()->PostMessage(WM_CLOSE);
+	Wait(200);
+}
+
+std::string U8(const String& s) { return ucr::toUTF8(s); }
+
+String All(CMergeDoc* pDoc, int pane)
+{
+	String s;
+	for (int i = 0; i < pDoc->m_ptBuf[pane]->GetLineCount(); ++i)
+		if ((pDoc->m_ptBuf[pane]->GetLineFlags(i) & LF_GHOST) == 0)
+			s += String(pDoc->m_ptBuf[pane]->GetLineChars(i), pDoc->m_ptBuf[pane]->GetFullLineLength(i));
+	return s;
+}
+}
+
+TEST(CheckTable, Rows)
+{
+	CMergeDoc* pDoc = OpenTexts(L".csv", "1,5\" pipe,a\r\n2,6\" pipe,b\r\n3,elbow,c\r\n4,7\" pipe,d\r\n", "1,5\" pipe,a\r\n2,6\" pipe,X\r\n3,elbow,c\r\n4,7\" pipe,d\r\n");
+	ASSERT_NE(nullptr, pDoc);
+	EXPECT_TRUE(pDoc->m_ptBuf[0]->GetTableEditing());
+	EXPECT_EQ(5, pDoc->m_ptBuf[0]->GetLineCount());
+	for (int y = 0; y < (std::min)(4, pDoc->m_ptBuf[0]->GetLineCount()); ++y)
+		EXPECT_EQ(3, pDoc->m_ptBuf[0]->GetColumnCount(y)) << y;
+	EXPECT_EQ("5\" pipe", U8(pDoc->m_ptBuf[0]->GetCellText(0, 1)));
+	EXPECT_EQ(1, pDoc->GetDiffCount());
+	if (pDoc->GetDiffCount() == 1)
+	{
+		EXPECT_EQ(1, pDoc->m_diffList.DiffRangeAt(0)->dbegin);
+		EXPECT_EQ(1, pDoc->m_diffList.DiffRangeAt(0)->dend);
+	}
+	CloseWithoutQuestion(pDoc);
+}
+
+// A row with quotes inside values must look like the same row with apostrophes
+TEST(CheckTable, LikeApostrophes)
+{
+	const char* rows[] = { "1,5\" pipe,a", "a\"b,c\"d,efg", "say \"hi\",x\"y\"\"z,\tq\" r", "\"a\"b\"c,d\" e,f", "long value with a 5\" pipe and 6\" bends in it,second long value \" here,x" };
+	std::string text, twin;
+	for (auto row : rows)
+	{
+		std::string other = row;
+		if (other[0] != '"')
+			std::replace(other.begin(), other.end(), '"', '\'');
+		else // the quotes around the first value stay
+			other = "\"a\"b'c,d' e,f";
+		text += row; text += "\r\n"; text += other; text += "\r\n";
+	}
+	CMergeDoc* pDoc = OpenTexts(L".csv", text, text + "end\r\n");
+	ASSERT_NE(nullptr, pDoc);
+	auto* v = static_cast<ViewAccess*>(pDoc->GetView(0, 0));
+	ASSERT_EQ(12, pDoc->m_ptBuf[0]->GetLineCount() >= 11 ? 12 : pDoc->m_ptBuf[0]->GetLineCount());
+	int checked = 0;
+	for (bool wrap : { false, true })
+	{
+		v->SetWordWrapping(wrap);
+		v->AutoFitColumn();
+		if (wrap)
+			for (int c = 0; c < 3; ++c)
+				pDoc->m_ptBuf[0]->SetColumnWidth(c, 9);
+		v->SendMessage(WM_COMMAND, ID_REFRESH);
+		for (int y = 0; y < 10; y += 2)
+		{
+			const int len = v->GetLineLength(y);
+			ASSERT_EQ(len, v->GetLineLength(y + 1));
+			EXPECT_EQ(pDoc->m_ptBuf[0]->GetColumnCount(y + 1), pDoc->m_ptBuf[0]->GetColumnCount(y)) << "row " << y;
+			EXPECT_EQ(v->GetLineActualLength(y + 1), v->GetLineActualLength(y)) << "row " << y << " wrap " << wrap;
+			EXPECT_EQ(v->GetSubLines(y + 1), v->GetSubLines(y)) << "row " << y << " wrap " << wrap;
+			const CPoint p0 = v->TextToClient({ 0, y }), p1 = v->TextToClient({ 0, y + 1 });
+			for (int i = 0; i <= len; ++i)
+			{
+				const CPoint a = v->TextToClient({ i, y }) - p0, b = v->TextToClient({ i, y + 1 }) - p1;
+				EXPECT_EQ(b.x, a.x) << "row " << y << " char " << i << " wrap " << wrap;
+				EXPECT_EQ(b.y, a.y) << "row " << y << " char " << i << " wrap " << wrap;
+				++checked;
+			}
+			for (int x = 0; x < 900; x += 5)
+				EXPECT_EQ(v->ClientToText({ p1.x + x, p1.y + 2 }).x, v->ClientToText({ p0.x + x, p0.y + 2 }).x) << "row " << y << " x " << x << " wrap " << wrap;
+			for (int o = 0; o < 90; o += 3)
+				EXPECT_EQ(v->ApproxActualOffset(y + 1, o), v->ApproxActualOffset(y, o)) << "row " << y << " offset " << o;
+			CString s0, s1;
+			v->ExpandChars(y, 0, len, s0, 0);
+			v->ExpandChars(y + 1, 0, len, s1, 0);
+			s0.Replace(L'"', L'\''); s1.Replace(L'"', L'\'');
+			EXPECT_EQ(U8((LPCTSTR)s1), U8((LPCTSTR)s0)) << "row " << y << " wrap " << wrap;
+			for (int from : { 3, 7, 11 })
+				if (!wrap && from < len)
+				{
+					v->ExpandChars(y, from, len - from, s0, v->CalculateActualOffset(y + 1, from));
+					v->ExpandChars(y + 1, from, len - from, s1, v->CalculateActualOffset(y + 1, from));
+					s0.Replace(L'"', L'\''); s1.Replace(L'"', L'\'');
+					EXPECT_EQ(U8((LPCTSTR)s1), U8((LPCTSTR)s0)) << "row " << y << " from " << from;
+				}
+			CString h0 = v->GetHTMLLine(y, L"td", 3), h1 = v->GetHTMLLine(y + 1, L"td", 3);
+			EXPECT_EQ(h1.Replace(L"<td", L"<td"), h0.Replace(L"<td", L"<td")) << "row " << y << " cells in the report";
+		}
+	}
+	printf("positions compared: %d\n", checked);
+	v->SetWordWrapping(false);
+	CloseWithoutQuestion(pDoc);
+}
+
+// Prints everything about correctly quoted rows, to compare the versions
+TEST(CheckTable, DumpQuotedRows)
+{
+	std::string text = "\xEF\xBB\xBF" "a,\"b,c\",d\r\n\"x\",\"y \"\"z\"\"\",1\r\n\"line1\r\nline2\",2,3\r\n,\"\",\r\n\"tab\there\",b\r\n\xE6\x97\xA5\xE6\x9C\xAC,\"\xE8\xAA\x9E, \xE6\x96\x87\",x\r\na, \"b,c\",d\r\n";
+	CMergeDoc* pDoc = OpenTexts(L".csv", text, text + "end\r\n");
+	ASSERT_NE(nullptr, pDoc);
+	auto* v = static_cast<ViewAccess*>(pDoc->GetView(0, 0));
+	std::ofstream out("layout.txt", std::ios::binary);
+	out << "lines " << pDoc->m_ptBuf[0]->GetLineCount() << "\n";
+	for (bool wrap : { false, true })
+	{
+		v->SetWordWrapping(wrap);
+		v->AutoFitColumn();
+		if (wrap)
+			for (int c = 0; c < 3; ++c)
+				pDoc->m_ptBuf[0]->SetColumnWidth(c, 6);
+		v->SendMessage(WM_COMMAND, ID_REFRESH);
+		for (int y = 0; y < 7 && y < pDoc->m_ptBuf[0]->GetLineCount(); ++y)
+		{
+			const int len = v->GetLineLength(y);
+			out << "wrap " << wrap << " row " << y << " len " << len << " columns " << pDoc->m_ptBuf[0]->GetColumnCount(y) << " width " << v->GetLineActualLength(y) << " sublines " << v->GetSubLines(y) << "\n";
+			for (int c = 0; c < pDoc->m_ptBuf[0]->GetColumnCount(y); ++c)
+				out << " cell [" << U8(pDoc->m_ptBuf[0]->GetCellText(y, c)) << "]\n";
+			const CPoint p0 = v->TextToClient({ 0, y });
+			for (int i = 0; i <= len; ++i)
+			{
+				const CPoint a = v->TextToClient({ i, y }) - p0;
+				out << " " << i << ":" << a.x << "," << a.y << "," << v->CalculateActualOffset(y, i);
+			}
+			out << "\n";
+			for (int x = 0; x < 400; x += 6)
+				out << " " << v->ClientToText({ p0.x + x, p0.y + 2 }).x;
+			out << "\n";
+			CString s;
+			v->ExpandChars(y, 0, len, s, 0);
+			out << " text [" << U8((LPCTSTR)s) << "]\n html " << U8((LPCTSTR)v->GetHTMLLine(y, L"td", 3)) << "\n";
+		}
+	}
+	v->SetWordWrapping(false);
+	CloseWithoutQuestion(pDoc);
+}
+
+// Type in front of the opening quote of a value with a line break, then delete, undo and redo
+TEST(CheckTable, TypeBeforeQuote)
+{
+	CMergeDoc* pDoc = OpenTexts(L".csv", "1,\"first\r\nsecond\",2\r\n3,4,5\r\n", "1,\"first\r\nsecond\",2\r\n3,4,5\r\n6,7,8\r\n");
+	ASSERT_NE(nullptr, pDoc);
+	CMergeEditView* v = pDoc->GetView(0, 0);
+	const String start = All(pDoc, 0);
+	v->SetCursorPos({ 2, 0 }); v->SetNewAnchor({ 2, 0 }); v->SetNewSelection({ 2, 0 }, { 2, 0 });
+	v->SendMessage(WM_CHAR, 'z');
+	const String typed = All(pDoc, 0);
+	EXPECT_EQ(start.size() + 1, typed.size());
+	v->SetCursorPos({ 5, 0 }); v->SetNewAnchor({ 5, 0 }); v->SetNewSelection({ 5, 0 }, { 14, 0 });
+	v->SendMessage(WM_COMMAND, ID_EDIT_DELETE);
+	const String deleted = All(pDoc, 0);
+	for (int i = 0; i < 2; ++i)
+	{
+		v->SendMessage(WM_COMMAND, ID_EDIT_UNDO);
+		EXPECT_EQ(U8(typed), U8(All(pDoc, 0)));
+		v->SendMessage(WM_COMMAND, ID_EDIT_REDO);
+		EXPECT_EQ(U8(deleted), U8(All(pDoc, 0)));
+	}
+	v->SendMessage(WM_COMMAND, ID_EDIT_UNDO);
+	v->SendMessage(WM_COMMAND, ID_EDIT_UNDO);
+	EXPECT_EQ(U8(start), U8(All(pDoc, 0)));
+	CloseWithoutQuestion(pDoc);
+}
+
+// Where does the caret go when it moves down between equal rows?
+TEST(CheckTable, CaretDown)
+{
+	CMergeDoc* pDoc = OpenTexts(L".csv", "\"abc\",\"de\",1\r\n\"abc\",\"de\",1\r\n", "\"abc\",\"de\",1\r\n\"abc\",\"de\",1\r\nend\r\n");
+	ASSERT_NE(nullptr, pDoc);
+	CMergeEditView* v = pDoc->GetView(0, 0);
+	for (int x = 0; x <= 12; ++x)
+	{
+		v->SetCursorPos({ 0, 0 }); v->SetNewAnchor({ 0, 0 }); v->SetNewSelection({ 0, 0 }, { 0, 0 });
+		v->SendMessage(WM_COMMAND, ID_EDIT_HOME);
+		for (int i = 0; i < x; ++i)
+			v->SendMessage(WM_COMMAND, ID_EDIT_CHAR_RIGHT);
+		v->SendMessage(WM_COMMAND, ID_EDIT_LINE_DOWN);
+		printf("caret: column %d of row 1 -> column %d of row %d\n", x, v->GetCursorPos().x, v->GetCursorPos().y + 1);
+	}
+	CloseWithoutQuestion(pDoc);
+}
+
+// Press Delete in the ghost lines after an edit, then undo both
+TEST(CheckUndo, DeleteInGhostLines)
+{
+	for (bool refresh : { false, true })
+	{
+		CMergeDoc* pDoc = OpenTexts(L".txt", "aaa\r\nabc", "aaa\r\nabc\r\nbbb\r\nccc\r\nddd\r\n");
+		ASSERT_NE(nullptr, pDoc);
+		CMergeEditView* v = pDoc->GetView(0, 0);
+		auto caret = [&](int x, int y) { v->SetCursorPos({ x, y }); v->SetNewAnchor({ x, y }); v->SetNewSelection({ x, y }, { x, y }); };
+		printf("lines %d, line 3 is a ghost line: %d\n", pDoc->m_ptBuf[0]->GetLineCount(), (pDoc->m_ptBuf[0]->GetLineFlags(3) & LF_GHOST) != 0);
+		caret(3, 1);
+		v->SendMessage(WM_CHAR, 'x');
+		if (refresh)
+			v->SendMessage(WM_COMMAND, ID_REFRESH);
+		caret(0, 3);
+		v->SendMessage(WM_COMMAND, ID_EDIT_DELETE);
+		if (refresh)
+			v->SendMessage(WM_COMMAND, ID_REFRESH);
+		for (int i = 1; i <= 2; ++i)
+		{
+			v->SendMessage(WM_COMMAND, ID_EDIT_UNDO);
+			if (refresh)
+				v->SendMessage(WM_COMMAND, ID_REFRESH);
+			printf("undo: refresh %d, after undo %d the last line is [%s], can undo %d, can redo %d\n", refresh, i, U8(String(pDoc->m_ptBuf[0]->GetLineChars(1), pDoc->m_ptBuf[0]->GetLineLength(1))).c_str(), pDoc->m_ptBuf[0]->CanUndo(), pDoc->m_ptBuf[0]->CanRedo());
+		}
+		CloseWithoutQuestion(pDoc);
+	}
+}
+
 #endif

@@ -1,0 +1,81 @@
+name: Check table and undo
+
+on:
+  push:
+    branches: [ check/table-quotes ]
+
+permissions:
+  contents: read
+
+jobs:
+  in-app:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [ before, undo, both, caret ]
+    steps:
+    - run: git config --global core.longpaths true
+    - uses: actions/checkout@v6.1.0
+      with:
+        submodules: 'recursive'
+        fetch-depth: 60
+        persist-credentials: false
+    - uses: actions/cache@v5.1.0
+      with:
+        path: Build/WinMergeDownloadDeps
+        key: WinMergeDownloadDeps
+    - name: Take the product files of this version
+      shell: bash
+      run: |
+        files="Externals/crystaledit/editlib Src/GhostTextBuffer.cpp Src/GhostTextBuffer.h Src/MergeResultTextBuffer.cpp Src/MergeResultTextBuffer.h Src/FileTransform.cpp"
+        both=$(git log --format=%H -1 --grep='^Table compare: treat quotes')
+        undo=$(git rev-parse "$both~2"); before=$(git rev-parse "$both~3")
+        git log --oneline -5 | cat
+        case ${{ matrix.version }} in
+          before) git checkout -q $before -- $files ;;
+          undo) git checkout -q $undo -- $files ;;
+          both) git diff --quiet $both -- $files && echo "same as the commit" ;;
+          caret) python ci_check/caret.py && git diff -- Externals | cat ;;
+        esac
+        git status --short | head -20
+    - name: Build the Test configuration
+      shell: cmd
+      run: call ci_check\build_test.cmd
+    - name: Run the tests inside the application
+      run: python ci_check/run.py ${{ matrix.version }}
+    - uses: actions/upload-artifact@v4.6.2
+      if: always()
+      with:
+        name: result-${{ matrix.version }}
+        path: ci_check/out/**
+
+  compare:
+    needs: in-app
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v5
+    - run: |
+        ls -R | head -40
+        for v in undo both caret; do echo "== before / $v"; if cmp result-before/layout.txt result-$v/layout.txt; then echo "the layout of correctly quoted rows is the same"; else diff result-before/layout.txt result-$v/layout.txt | head -60; fi; done
+        for v in before undo both caret; do echo "== $v"; cat result-$v/summary.txt; done
+
+  official:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+    - run: git config --global core.longpaths true
+    - uses: actions/checkout@v6.1.0
+      with:
+        submodules: 'recursive'
+        persist-credentials: false
+    - uses: actions/cache@v5.1.0
+      with:
+        path: Build/WinMergeDownloadDeps
+        key: WinMergeDownloadDeps
+    - name: Build
+      run: |
+        .\DownloadDeps.cmd
+        .\BuildAll.cmd x64 -ci
