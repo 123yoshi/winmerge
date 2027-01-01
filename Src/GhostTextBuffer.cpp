@@ -219,6 +219,7 @@ GetTextWithoutEmptys(int nStartLine, int nStartChar,
  *   in the buffer.
  * @param [in] nAction Edit action.
  * @param [in] bHistory Save insertion for undo/redo?
+ * @param [in] pRowLengths Lengths of the table rows in the text, if they are known.
  * @return true if the insertion succeeded, false otherwise.
  * @note Line numbers are apparent (screen) line numbers, not real
  * line numbers in the file.
@@ -230,7 +231,8 @@ GetTextWithoutEmptys(int nStartLine, int nStartChar,
 bool CGhostTextBuffer::			/* virtual override */
 InsertText (CCrystalTextView * pSource, int nLine,
 		int nPos, const tchar_t* pszText, size_t cchText, int &nEndLine, int &nEndChar,
-		int nAction /*= CE_ACTION_UNKNOWN*/, bool bHistory /*= true*/)
+		int nAction /*= CE_ACTION_UNKNOWN*/, bool bHistory /*= true*/,
+		const std::vector<size_t> *pRowLengths /*= nullptr*/)
 {
 	bool bGroupFlag = false;
 	bool bFirstLineGhost = ((GetLineFlags(nLine) & LF_GHOST) != 0);
@@ -265,7 +267,7 @@ InsertText (CCrystalTextView * pSource, int nLine,
 	}
 
 	if (!CCrystalTextBuffer::InsertText (pSource, nLine, nPos, pszText,
-		cchText, nEndLine, nEndChar, nAction, bHistory))
+		cchText, nEndLine, nEndChar, nAction, bHistory, pRowLengths))
 	{
 		return false;
 	}

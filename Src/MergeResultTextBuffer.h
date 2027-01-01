@@ -41,7 +41,8 @@ public:
 	virtual void OnNotifyLineHasBeenEdited(int nLine) override;
 	virtual bool InsertText(CCrystalTextView * pSource, int nLine, int nPos,
 		const tchar_t* pszText, size_t cchText, int &nEndLine, int &nEndChar,
-		int nAction = CE_ACTION_UNKNOWN, bool bHistory = true) override;
+		int nAction = CE_ACTION_UNKNOWN, bool bHistory = true,
+		const std::vector<size_t> *pRowLengths = nullptr) override;
 	virtual bool DeleteText2(CCrystalTextView * pSource, int nStartLine,
 		int nStartPos, int nEndLine, int nEndPos,
 		int nAction = CE_ACTION_UNKNOWN, bool bHistory = true) override;

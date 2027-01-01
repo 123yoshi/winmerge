@@ -92,7 +92,8 @@ void CMergeResultTextBuffer::OnNotifyLineHasBeenEdited(int nLine)
 
 bool CMergeResultTextBuffer::InsertText(CCrystalTextView * pSource, int nLine, int nPos,
 	const tchar_t* pszText, size_t cchText, int &nEndLine, int &nEndChar,
-	int nAction /*= CE_ACTION_UNKNOWN*/, bool bHistory /*= true*/)
+	int nAction /*= CE_ACTION_UNKNOWN*/, bool bHistory /*= true*/,
+	const std::vector<size_t> *pRowLengths /*= nullptr*/)
 {
 	// Placeholder lines are not editable (kdiff3 rule): a difference must
 	// be resolved with a Choose command before its text can be changed.
@@ -105,7 +106,7 @@ bool CMergeResultTextBuffer::InsertText(CCrystalTextView * pSource, int nLine, i
 		return false;
 	}
 	const bool bResult = CGhostTextBuffer::InsertText(pSource, nLine, nPos,
-		pszText, cchText, nEndLine, nEndChar, nAction, bHistory);
+		pszText, cchText, nEndLine, nEndChar, nAction, bHistory, pRowLengths);
 	if (bResult && !IsInternalOp() && nEndLine > nLine)
 		m_pResultOwnerDoc->OnResultBufferInsertedLines(nLine, nEndLine - nLine);
 	if (!bResult)

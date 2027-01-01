@@ -1117,13 +1117,15 @@ StripTail (int i, size_t bytes)
  * @param [out] nEndLine Line number of last added line in the buffer.
  * @param [out] nEndChar Character position of the end of the added text
  *   in the buffer.
+ * @param [in] pRowLengths Lengths of the table rows in the text, if they are known.
  * @return true if the insertion succeeded, false otherwise.
  * @note Line numbers are apparent (screen) line numbers, not real
  * line numbers in the file.
  */
 bool CCrystalTextBuffer::
 InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
-    const tchar_t* pszText, size_t cchText, int &nEndLine, int &nEndChar)
+    const tchar_t* pszText, size_t cchText, int &nEndLine, int &nEndChar,
+    const std::vector<size_t> *pRowLengths /*= nullptr*/)
 {
   ASSERT (m_bInit);             //  Text buffer not yet initialized.
   //  You must call InitNew() or LoadFromFile() first!
@@ -1141,6 +1143,15 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
   nEndLine = 0;
   nEndChar = 0;
 
+  // A line break at the end of a line can be inside quotes. Then it is not an EOL
+  auto InsertRow = [this](const tchar_t* pszRow, size_t cchRow, int nRowLine, bool bDetectEol)
+    {
+      InsertLine (pszRow, bDetectEol ? cchRow : 0, nRowLine);
+      if (!bDetectEol)
+        AppendLine (nRowLine, pszRow, cchRow, false);
+    };
+
+  const bool bTailHasEol = m_aLines[nLine].HasEol ();
   int nRestCount = GetFullLineLength(nLine) - nPos;
   std::basic_string<tchar_t> sTail;
   if (nRestCount > 0)
@@ -1162,12 +1173,19 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
 
   int nInsertedLines = 0;
   int nCurrentLine = nLine;
+  size_t nRow = 0;
   for (;;)
     {
       int haseol = 0;
       size_t nTextPos = 0;
+      if (pRowLengths != nullptr)
+        {
+          haseol = nRow < pRowLengths->size ();
+          nTextPos = haseol ? (std::min) ((*pRowLengths)[nRow], cchText) : cchText;
+          ++nRow;
+        }
       // advance to end of line
-      if (m_bTableEditing && m_bAllowNewlinesInQuotes)
+      else if (m_bTableEditing && m_bAllowNewlinesInQuotes)
         {
           while (nTextPos < cchText && (bInQuote || !LineInfo::IsEol(pszText[nTextPos])))
             {
@@ -1182,7 +1200,7 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
             nTextPos++;
         }
       // advance after EOL of line
-      if (nTextPos < cchText)
+      if (pRowLengths == nullptr && nTextPos < cchText)
         {
           haseol = 1;
           const tchar_t* eol = &pszText[nTextPos];
@@ -1193,13 +1211,14 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
 
       // The first line of the new text is appended to the start line
       // All succeeding lines are inserted
+      const bool bDetectEol = haseol || (pRowLengths == nullptr && !bInQuote);
       if (nCurrentLine == nLine)
         {
-          AppendLine (nLine, pszText, nTextPos, !bInQuote);
+          AppendLine (nLine, pszText, nTextPos, bDetectEol);
         }
       else
         {
-          InsertLine (pszText, nTextPos, nCurrentLine);
+          InsertRow (pszText, nTextPos, nCurrentLine, bDetectEol);
           nInsertedLines ++;
         }
 
@@ -1222,11 +1241,11 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
             {
               if (haseol)
                 {
-                  InsertLine(sTail.c_str (), sTail.length (), nEndLine);
+                  InsertRow (sTail.c_str (), sTail.length (), nEndLine, bTailHasEol);
                   nInsertedLines ++;
                 }
               else
-                AppendLine (nEndLine, sTail.c_str (), nRestCount);
+                AppendLine (nEndLine, sTail.c_str (), nRestCount, bTailHasEol);
             }
           if (nEndLine == GetLineCount())
             {
@@ -1453,7 +1472,8 @@ Undo (CCrystalTextView * pSource, CEPoint & ptCursorPos)
       else
         {
           int nEndLine, nEndChar;
-          if (!InsertText(pSource, apparent_ptStartPos.y, apparent_ptStartPos.x, ur.GetText(), ur.GetTextLength(), nEndLine, nEndChar, 0, false))
+          if (!InsertText(pSource, apparent_ptStartPos.y, apparent_ptStartPos.x, ur.GetText(), ur.GetTextLength(), nEndLine, nEndChar, 0, false,
+                m_bTableEditing ? &ur.m_rowLengths : nullptr))
             {
               ASSERT(false);
               failed = true;
@@ -1639,6 +1659,7 @@ const tchar_t* CCrystalTextBuffer::GetDefaultEol() const
  *   in the buffer.
  * @param [in] nAction Edit action.
  * @param [in] bHistory Save insertion for undo/redo?
+ * @param [in] pRowLengths Lengths of the table rows in the text, if they are known.
  * @return true if the insertion succeeded, false otherwise.
  * @note Line numbers are apparent (screen) line numbers, not real
  * line numbers in the file.
@@ -1646,14 +1667,14 @@ const tchar_t* CCrystalTextBuffer::GetDefaultEol() const
 bool CCrystalTextBuffer::			/* virtual base */
 InsertText (CCrystalTextView * pSource, int nLine, int nPos, const tchar_t* pszText,
     size_t cchText, int &nEndLine, int &nEndChar, int nAction,
-    bool bHistory /*= true*/)
+    bool bHistory /*= true*/, const std::vector<size_t> *pRowLengths /*= nullptr*/)
 {
   // save line revision numbers for undo
   std::vector<uint32_t> *paSavedRevisionNumbers = new std::vector<uint32_t>;
   paSavedRevisionNumbers->resize(1);
   (*paSavedRevisionNumbers)[0] = m_aLines[nLine].m_dwRevisionNumber;
 
-  if (!InternalInsertText (pSource, nLine, nPos, pszText, cchText, nEndLine, nEndChar))
+  if (!InternalInsertText (pSource, nLine, nPos, pszText, cchText, nEndLine, nEndChar, pRowLengths))
     {
       delete paSavedRevisionNumbers;
       return false;
@@ -1793,6 +1814,23 @@ DeleteText2 (CCrystalTextView * pSource, int nStartLine, int nStartChar,
   // save line revision numbers for undo
   std::vector<uint32_t> *paSavedRevisionNumbers = CopyRevisionNumbers(nStartLine, nEndLine);
 
+  // A table row can contain line breaks. Remember the rows, so that undo restores the same ones
+  std::vector<size_t> rowLengths;
+  size_t nEndColumn = 0;
+  if (m_bTableEditing)
+    {
+      for (int i = nStartLine; i < nEndLine; i++)
+        {
+          nEndColumn += m_aLines[i].FullLength ();
+          if (m_aLines[i].HasEol ())
+            {
+              rowLengths.push_back (nEndColumn - (rowLengths.empty () ? nStartChar : 0));
+              nEndColumn = 0;
+            }
+        }
+      nEndColumn += nEndChar;
+    }
+
   if (!InternalDeleteText (pSource, nStartLine, nStartChar, nEndLine, nEndChar))
     {
       delete paSavedRevisionNumbers;
@@ -1811,6 +1849,12 @@ DeleteText2 (CCrystalTextView * pSource, int nStartLine, int nStartChar,
     {
       AddUndoRecord (false, CEPoint (nStartChar, nStartLine), CEPoint (nEndChar, nEndLine),
                      sTextToDelete.c_str (), sTextToDelete.length (), nAction, paSavedRevisionNumbers);
+      if (m_bTableEditing)
+        {
+          UndoRecord &ur = m_aUndoBuf.back ();
+          ur.m_ptEndPos = CEPoint (static_cast<int>(nEndColumn), ur.m_ptStartPos.y + static_cast<int>(rowLengths.size ()));
+          ur.m_rowLengths = std::move (rowLengths);
+        }
     }
 
   if (pSource)

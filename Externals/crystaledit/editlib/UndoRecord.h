@@ -25,6 +25,7 @@ public:
   CEPoint m_ptStartPos, m_ptEndPos;  //  Block of text participating
   int m_nAction;            //  For information only: action type
   std::vector<uint32_t> *m_paSavedRevisionNumbers;
+  std::vector<size_t> m_rowLengths; /**< Deleted text of a table: the lengths of its rows, which can contain line breaks. */
 
 private:
   //  tchar_t   *m_pcText;

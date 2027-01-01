@@ -15,6 +15,7 @@ Clone(const UndoRecord &src)
     m_ptStartPos = src.m_ptStartPos;
     m_ptEndPos = src.m_ptEndPos;
     m_nAction = src.m_nAction;
+    m_rowLengths = src.m_rowLengths;
     SetText(src.GetText(), src.GetTextLength());
     size_t size = src.m_paSavedRevisionNumbers ? src.m_paSavedRevisionNumbers->size() : 0;
     if (m_paSavedRevisionNumbers == nullptr)

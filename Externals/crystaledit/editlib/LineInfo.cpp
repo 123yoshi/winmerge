@@ -189,6 +189,7 @@ void LineInfo::Append(const tchar_t* pszChars, size_t nLength, bool bDetectEol)
 
   memcpy (m_pcLine + m_nLength + m_nEolChars, pszChars, sizeof (tchar_t) * nLength);
   m_nLength += nLength + m_nEolChars;
+  m_nEolChars = 0;
   m_pcLine[m_nLength] = '\0';
 
   if (!bDetectEol)
