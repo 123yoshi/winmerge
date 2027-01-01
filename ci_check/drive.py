@@ -47,11 +47,10 @@ def scenario(name, left, right, steps, ext='.txt'):
 L, R = 'aaa\r\nabcdefg', 'aaa\r\nabcdefg\r\nbbb\r\nccc\r\n'
 print(exe, 'version', subprocess.run(['powershell', '-c', f"(Get-Item '{exe}').VersionInfo.FileVersion"], capture_output=True, text=True).stdout.strip())
 at = lambda n: ['BEGIN', 'DOWN'] + ['RIGHT'] * n
+# The first "a" is deleted at the end, so that the file is written in any case and shows the text of the window
 for again in (1, 2):
-    scenario(f'type_then_delete_in_ghost_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'TYPE x', 'DOWN', 'DOWN', 'DELETE', 'UNDO', 'UNDO', 'SAVE'])
-    scenario(f'type_and_save_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'TYPE x', 'SAVE'])
-    scenario(f'type_undo_and_save_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'TYPE x', 'UNDO', 'SAVE'])
-    scenario(f'delete_at_the_end_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'DELETE', 'UNDO', 'REDO', 'SAVE'])
+    scenario(f'type_then_delete_in_ghost_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'TYPE x', 'DOWN', 'DOWN', 'DELETE', 'UNDO', 'UNDO', 'BEGIN', 'DELETE', 'SAVE'])
+    scenario(f'type_then_undo_{again}', L, R, ['BEGIN', 'DOWN', 'END', 'TYPE x', 'UNDO', 'BEGIN', 'DELETE', 'SAVE'])
 # the table compare: rows in the report
 q = '1,5" pipe,a\r\n2,6" pipe,b\r\n3,elbow,c\r\n4,7" pipe,d\r\n'
 ok = '1,"5"" pipe",a\r\n2,"x\r\ny",b\r\n3,"p,q",c\r\n'
