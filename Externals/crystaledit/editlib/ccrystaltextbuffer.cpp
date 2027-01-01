@@ -65,6 +65,7 @@
 #include "ccrystaltextview.h"
 #include "editcmd.h"
 #include "LineInfo.h"
+#include "TableQuoteState.h"
 #include "UndoRecord.h"
 #include "utils/filesup.h"
 #include "utils/cs2cs.h"
@@ -1160,15 +1161,12 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
       sTail = StripTail(nLine, nRestCount);
     }
 
-  bool bInQuote = false;
+  TableQuoteState quoteState (m_cFieldDelimiter, m_cFieldEnclosure);
   if (m_bTableEditing && m_bAllowNewlinesInQuotes)
     {
       const tchar_t* pszLine = m_aLines[nLine].GetLine ();
       for (int j = 0; j < nPos; ++j)
-        {
-          if (pszLine[j] == m_cFieldEnclosure)
-            bInQuote = !bInQuote;
-        }
+        quoteState.Next (pszLine[j]);
     }
 
   int nInsertedLines = 0;
@@ -1187,12 +1185,8 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
       // advance to end of line
       else if (m_bTableEditing && m_bAllowNewlinesInQuotes)
         {
-          while (nTextPos < cchText && (bInQuote || !LineInfo::IsEol(pszText[nTextPos])))
-            {
-              if (pszText[nTextPos] == m_cFieldEnclosure)
-                bInQuote = !bInQuote;
-              nTextPos++;
-            }
+          while (nTextPos < cchText && (quoteState.IsInQuote () || !LineInfo::IsEol(pszText[nTextPos])))
+            quoteState.Next (pszText[nTextPos++]);
         }
       else
         {
@@ -1204,6 +1198,7 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
         {
           haseol = 1;
           const tchar_t* eol = &pszText[nTextPos];
+          quoteState.Next (*eol);
           nTextPos++;
           if (nTextPos < cchText && LineInfo::IsDosEol(eol))
             nTextPos++;
@@ -1211,7 +1206,7 @@ InternalInsertText (CCrystalTextView * pSource, int nLine, int nPos,
 
       // The first line of the new text is appended to the start line
       // All succeeding lines are inserted
-      const bool bDetectEol = haseol || (pRowLengths == nullptr && !bInQuote);
+      const bool bDetectEol = haseol || (pRowLengths == nullptr && !quoteState.IsInQuote ());
       if (nCurrentLine == nLine)
         {
           AppendLine (nLine, pszText, nTextPos, bDetectEol);
@@ -2087,12 +2082,10 @@ int CCrystalTextBuffer::GetColumnCount (int nLineIndex) const
   int nColumnCount = 1;
   const tchar_t* pszLine = GetLineChars (nLineIndex);
   int nLength = GetLineLength (nLineIndex);
-  bool bInQuote = false;
+  TableQuoteState quoteState (m_cFieldDelimiter, m_cFieldEnclosure);
   for (int j = 0; j < nLength; ++j)
     {
-      if (pszLine[j] == m_cFieldEnclosure)
-        bInQuote = !bInQuote;
-      else if (!bInQuote && pszLine[j] == m_cFieldDelimiter)
+      if (!quoteState.Next (pszLine[j]) && pszLine[j] == m_cFieldDelimiter)
         ++nColumnCount;
     }
   return nColumnCount;
@@ -2120,15 +2113,13 @@ std::basic_string<tchar_t> CCrystalTextBuffer::GetCellText (int nLineIndex, int 
   int nColumnCount = 0;
   const tchar_t* pszLine = GetLineChars (nLineIndex);
   int nLength = GetLineLength (nLineIndex);
-  bool bInQuote = false;
+  TableQuoteState quoteState (m_cFieldDelimiter, m_cFieldEnclosure);
   for (int j = 0; j < nLength && nColumnCount <= nColumnIndex; ++j)
     {
-      if (nColumnIndex == nColumnCount && (bInQuote || pszLine[j] != m_cFieldDelimiter))
-        sText += pszLine[j];
-      if (pszLine[j] == m_cFieldEnclosure)
-        bInQuote = !bInQuote;
-      else if (!bInQuote && pszLine[j] == m_cFieldDelimiter)
+      if (!quoteState.Next (pszLine[j]) && pszLine[j] == m_cFieldDelimiter)
         ++nColumnCount;
+      else if (nColumnIndex == nColumnCount)
+        sText += pszLine[j];
     }
   return sText;
 }
@@ -2139,18 +2130,15 @@ void CCrystalTextBuffer::JoinLinesForTableEditingMode ()
       return;
   size_t nLineCount = m_aLines.size ();
   size_t j = 0;
-  bool bInQuote = false;
+  TableQuoteState quoteState (m_cFieldDelimiter, m_cFieldEnclosure);
   for (size_t i = 0; i < nLineCount;)
     {
       const tchar_t* pszChars = m_aLines[i].GetLine ();
       const size_t nLineLength = m_aLines[i].FullLength ();
       for (; j < nLineLength; ++j)
-        {
-          if (pszChars[j] == m_cFieldEnclosure)
-            bInQuote = !bInQuote;
-        }
+        quoteState.Next (pszChars[j]);
       m_aLines[i].m_dwRevisionNumber = 0;
-      if (bInQuote && i < nLineCount - 1)
+      if (quoteState.IsInQuote () && i < nLineCount - 1)
         {
           std::basic_string<tchar_t> line(m_aLines[i].GetLine (), m_aLines[i].FullLength ());
           line.append (m_aLines[i + 1].GetLine (), m_aLines[i + 1].FullLength ());
@@ -2163,7 +2151,7 @@ void CCrystalTextBuffer::JoinLinesForTableEditingMode ()
         }
       ++i;
       j = 0;
-      bInQuote = false;
+      quoteState = TableQuoteState (m_cFieldDelimiter, m_cFieldEnclosure);
     }
   m_aUndoBuf.clear();
   m_nUndoPosition = 0;

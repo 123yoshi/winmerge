@@ -357,6 +357,9 @@
     <ClCompile Include="..\ImageCompare\ImageCompare_test.cpp">
       <Filter>Tests\CompareEngines</Filter>
     </ClCompile>
+    <ClCompile Include="..\TableQuoteState\TableQuoteState_test.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="..\TimeSizeCompare\TimeSizeCompare_test.cpp">
       <Filter>Tests\CompareEngines</Filter>
     </ClCompile>

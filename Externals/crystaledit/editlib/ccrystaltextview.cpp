@@ -97,6 +97,7 @@
 #include "TextDefinition.h"
 #include "SyntaxParserRegistry.h"
 #include "cepoint.h"
+#include "TableQuoteState.h"
 #include "renderers/ccrystalrendererdirectwrite.h"
 #include "renderers/ccrystalrenderergdi.h"
 #include "dialogs/cfindtextdlg.h"
@@ -634,21 +635,19 @@ GetLineActualLength (int nLineIndex)
             {
               int nColumnCount =  m_pTextBuffer->GetColumnCount (nLineIndex);
               int nColumnTotalWidth = 0;
-              bool bInQuote = false;
               const int sep = m_pTextBuffer->GetFieldDelimiter ();
               const int quote = m_pTextBuffer->GetFieldEnclosure ();
+              TableQuoteState quoteState (sep, quote);
               for (int i = 0, nColumn = 0; i < nLength; i = pIterChar->next())
                 {
                   tchar_t c = pszChars[i];
-                  if (!bInQuote && c == sep)
+                  if (!quoteState.Next (c) && c == sep)
                     {
                       nColumnTotalWidth += m_pTextBuffer->GetColumnWidth (nColumn++);
                       nActualLength = nColumnTotalWidth;
                     }
                   else
                     {
-                      if (c == quote)
-                        bInQuote = !bInQuote;
                       if (c == '\t')
                         nActualLength ++;
                       else
@@ -960,7 +959,8 @@ ExpandCharsTableEditingNoWrap(int nLineIndex, int nOffset, int nCount, CString& 
   const int quote = m_pTextBuffer->GetFieldEnclosure ();
   const int eollen = nLineLength - GetLineLength (nLineIndex);
   bool bInQuote = false;
-  bool bInQuoteBegin = false;
+  TableQuoteState quoteState (sep, quote);
+  TableQuoteState quoteStateBegin = quoteState;
 
   for (int i = 0; i < nLineLength; i++)
     {
@@ -969,10 +969,11 @@ ExpandCharsTableEditingNoWrap(int nLineIndex, int nOffset, int nCount, CString& 
         {
           nColumnBegin = nColumn;
           nColumnTotalWidthBegin = nColumnTotalWidth;
-          bInQuoteBegin = bInQuote;
+          quoteStateBegin = quoteState;
         }
       if (nLineIndex == m_ptCursorPos.y && i == m_ptCursorPos.x)
         nCurColumn = nColumn;
+      bInQuote = quoteState.Next (c);
       if (!bInQuote && c == sep)
         {
           nColumnTotalWidth += m_pTextBuffer->GetColumnWidth (nColumn++);
@@ -980,10 +981,6 @@ ExpandCharsTableEditingNoWrap(int nLineIndex, int nOffset, int nCount, CString& 
         }
       else if (c == '\t')
         nCount += 1 - 1;
-      else if (c == quote)
-        {
-          bInQuote = !bInQuote;
-        }
       else if (c >= '\x00' && c <= '\x1F' && c != '\r' && c != '\n')
         nCount += 3 - 1;
     }
@@ -1002,7 +999,7 @@ ExpandCharsTableEditingNoWrap(int nLineIndex, int nOffset, int nCount, CString& 
   std::vector<std::pair<int, int>> curColumnByteLenCellWidth;
   nColumn = nColumnBegin;
   nColumnTotalWidth = nColumnTotalWidthBegin;
-  bInQuote = bInQuoteBegin;
+  quoteState = quoteStateBegin;
   auto pIterChar = ICUBreakIterator::getCharacterBreakIterator (pszChars, nLineLength - nOffset);
   auto nextColumnDistance = [&](int nCurPos)
     {
@@ -1099,8 +1096,7 @@ ExpandCharsTableEditingNoWrap(int nLineIndex, int nOffset, int nCount, CString& 
     {
       next = pIterChar->next ();
       tchar_t c = pszChars[i];
-      if (c == quote)
-        bInQuote = !bInQuote;
+      bInQuote = quoteState.Next (c);
       int nLen = GetCharCellCountFromChar (pszChars + i);
       if (nColumn == nCurColumn && beforeCursorPos)
         {
@@ -1120,8 +1116,7 @@ ExpandCharsTableEditingNoWrap(int nLineIndex, int nOffset, int nCount, CString& 
                     {
                       next = pIterChar->next ();
                       c = pszChars[i];
-                      if (c == quote)
-                        bInQuote = !bInQuote;
+                      bInQuote = quoteState.Next (c);
                       nLen = GetCharCellCountFromChar (pszChars + i);
                       appendChars (i, next, nCurPos + curColumnTextCellWidth, curColumnText, curColumnTextCellWidth);
                     }
@@ -2425,7 +2420,7 @@ GetHTMLLine (int nLineIndex, const tchar_t* pszTag, int nColumnCountMax)
       const tchar_t* pszChars = GetLineChars (nLineIndex);
       const int sep = m_pTextBuffer->GetFieldDelimiter ();
       const int quote = m_pTextBuffer->GetFieldEnclosure ();
-      bool bInQuote = false;
+      TableQuoteState quoteState (sep, quote);
 
       strHTML += _T("<");
       strHTML += pszTag;
@@ -2457,7 +2452,7 @@ GetHTMLLine (int nLineIndex, const tchar_t* pszTag, int nColumnCountMax)
                     }
                   k++;
                 }
-              if (!bInQuote && c == sep)
+              if (!quoteState.Next (c) && c == sep)
                 {
                   ExpandChars (nLineIndex, blockBegin, i + 1 - blockBegin, strExpanded, 0);
                   strHTML += MakeSpan (blocks[j], strExpanded);
@@ -2478,10 +2473,6 @@ GetHTMLLine (int nLineIndex, const tchar_t* pszTag, int nColumnCountMax)
                     }
                   strHTML += GetHTMLAttribute (COLORINDEX_NORMALTEXT, COLORINDEX_BKGND, crText, crBkgnd, false);
                   strHTML += _T("><code>");
-                }
-              else if (c == quote)
-                {
-                  bInQuote = !bInQuote;
                 }
             }
           ExpandChars (nLineIndex, blockBegin, blockEnd - blockBegin, strExpanded, 0);
@@ -3151,21 +3142,19 @@ int CCrystalTextView::CursorPointToCharPos( int nLineIndex, const CEPoint &curPo
           int nColumnCount = m_pTextBuffer->GetColumnCount (nLineIndex);
           int nColumnTotalWidth = 0;
           int nColumn = 0;
-          bool bInQuote = false;
           const int sep = m_pTextBuffer->GetFieldDelimiter ();
           const int quote = m_pTextBuffer->GetFieldEnclosure ();
+          TableQuoteState quoteState (sep, quote);
           for( nIndex = 0; nIndex < nLength; nIndex = pIterChar->next())
             {
               int nOffset;
-              if (!bInQuote && szLine[nIndex] == sep)
+              if (!quoteState.Next (szLine[nIndex]) && szLine[nIndex] == sep)
                 {
                   nColumnTotalWidth += m_pTextBuffer->GetColumnWidth (nColumn++);
                   nOffset = nColumnTotalWidth - nXPos;
                 }
               else
                 {
-                  if (szLine[nIndex] == quote)
-                    bInQuote = !bInQuote;
                   if (szLine[nIndex] == '\t')
                     nOffset = 1;
                   else
@@ -4483,21 +4472,19 @@ ClientToText (const CPoint & point)
           int nColumnCount = m_pTextBuffer->GetColumnCount (nLine);
           int nColumnTotalWidth = 0;
           int nColumn = 0;
-          bool bInQuote = false;
           const int sep = m_pTextBuffer->GetFieldDelimiter ();
           const int quote = m_pTextBuffer->GetFieldEnclosure ();
+          TableQuoteState quoteState (sep, quote);
           while (nIndex < nLength)
             {
               int nOffset;
-              if (!bInQuote && pszLine[nIndex] == sep)
+              if (!quoteState.Next (pszLine[nIndex]) && pszLine[nIndex] == sep)
                 {
                   nColumnTotalWidth += m_pTextBuffer->GetColumnWidth (nColumn++);
                   nOffset = nColumnTotalWidth - nCurPos;
                 }
               else
                 {
-                  if (pszLine[nIndex] == quote)
-                    bInQuote = !bInQuote;
                   if (pszLine[nIndex] == '\t')
                     nOffset = 1;
                   else
@@ -4701,20 +4688,18 @@ TextToClient (const CEPoint & point)
           int nColumnCount = m_pTextBuffer->GetColumnCount (point.y);
           int nColumnTotalWidth = 0;
           int nColumn = 0;
-          bool bInQuote = false;
           const int sep = m_pTextBuffer->GetFieldDelimiter ();
           const int quote = m_pTextBuffer->GetFieldEnclosure ();
+          TableQuoteState quoteState (sep, quote);
           for (int nIndex = 0; nIndex < point.x; nIndex = pIterChar->next())
             {
-              if (!bInQuote && pszLine[nIndex] == sep)
+              if (!quoteState.Next (pszLine[nIndex]) && pszLine[nIndex] == sep)
                 {
                   nColumnTotalWidth += m_pTextBuffer->GetColumnWidth (nColumn++);
                   pt.x = nColumnTotalWidth;
                 }
               else
                 {
-                  if (pszLine[nIndex] == quote)
-                    bInQuote = !bInQuote;
                   if (pszLine[nIndex] == _T ('\t'))
                     pt.x ++;
                   else
@@ -4899,23 +4884,21 @@ CalculateActualOffset (int nLineIndex, int nCharIndex, bool bAccumulate)
           int nColumnCount = m_pTextBuffer->GetColumnCount (nLineIndex);
           int nColumnTotalWidth = 0;
           int nColumn = 0;
-          bool bInQuote = false;
           const int sep = m_pTextBuffer->GetFieldDelimiter ();
           const int quote = m_pTextBuffer->GetFieldEnclosure ();
+          TableQuoteState quoteState (sep, quote);
           for (I = 0; I < nCharIndex; I = pIterChar->next())
             {
-              if (!bInQuote && pszChars[I] == sep)
+              if (!quoteState.Next (pszChars[I]) && pszChars[I] == sep)
                 {
                   nColumnTotalWidth += m_pTextBuffer->GetColumnWidth (nColumn++);
                   nOffset = nColumnTotalWidth;
                 }
               else
                 {
-                  if (pszChars[I] == quote)
-                    bInQuote = !bInQuote;
-                  else if (pszChars[I] == '\t')
+                  if (pszChars[I] == '\t')
                     nOffset ++;
-                  else
+                  else if (pszChars[I] != quote)
                     nOffset += GetCharCellCountFromChar (pszChars + I);
                   if (nColumn < nColumnCount - 1 && nOffset > nColumnTotalWidth + m_pTextBuffer->GetColumnWidth (nColumn))
                     nOffset = nColumnTotalWidth + m_pTextBuffer->GetColumnWidth (nColumn);
@@ -5006,20 +4989,18 @@ ApproxActualOffset (int nLineIndex, int nOffset)
         {
           int nColumnCount = m_pTextBuffer->GetColumnCount (nLineIndex);
           int nColumnTotalWidth = 0;
-          bool bInQuote = false;
           const int sep = m_pTextBuffer->GetFieldDelimiter ();
           const int quote = m_pTextBuffer->GetFieldEnclosure ();
+          TableQuoteState quoteState (sep, quote);
           for (int I = 0, nColumn = 0; I < nLength; I = pIterChar->next())
             {
-              if (!bInQuote && pszChars[I] ==sep)
+              if (!quoteState.Next (pszChars[I]) && pszChars[I] ==sep)
                 {
                   nColumnTotalWidth += m_pTextBuffer->GetColumnWidth (nColumn++);
                   nCurrentOffset = nColumnTotalWidth;
                 }
               else
                 {
-                  if (pszChars[I] == quote)
-                    bInQuote = !bInQuote;
                   if (pszChars[I] == '\t')
                     nCurrentOffset ++;
                   else
@@ -7308,7 +7289,7 @@ AutoFitColumn (int nColumn)
       const int nLineCount = pbuf->GetLineCount ();
       for (int i = 0; i < nLineCount; ++i)
         {
-          bool bInQuote = false;
+          TableQuoteState quoteState (sep, quote);
           int nColumn2 = 0;
           int nColumnWidth = 0;
           const tchar_t* pszChars = pbuf->GetLineChars (i);
@@ -7317,9 +7298,7 @@ AutoFitColumn (int nColumn)
             {
               bool bDelimiterOrNewLine = false;
               tchar_t c = pszChars[j];
-              if (c == quote)
-                bInQuote = !bInQuote;
-              if (!bInQuote && c == sep)
+              if (!quoteState.Next (c) && c == sep)
                 {
                   bDelimiterOrNewLine = true;
                   ++nColumnWidth;

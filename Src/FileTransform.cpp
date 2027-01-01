@@ -32,6 +32,7 @@
 #include "FilterEngine/ILineDataProvider.h"
 #include "FilterErrorMessages.h"
 #include "TableProps.h"
+#include "TableQuoteState.h"
 
 using Poco::Exception;
 
@@ -884,13 +885,11 @@ public:
 			return 0;
 		auto& line = m_lines[lineIndex];
 		int columnCount = 0;
-		bool inQuote = false;
+		TableQuoteState quoteState(m_tableProps.delimiter, m_tableProps.quote);
 		for (int i = 0; i < line.size(); ++i)
 		{
 			char ch = line[i];
-			if (ch == m_tableProps.quote)
-				inQuote = !inQuote;
-			else if (!inQuote && ch == m_tableProps.delimiter)
+			if (!quoteState.Next(ch) && ch == m_tableProps.delimiter)
 				columnCount++;
 		}
 		return columnCount + 1;
@@ -901,18 +900,16 @@ public:
 			return {};
 		auto& line = m_lines[lineIndex];
 		int columnCount = 0;
-		bool inQuote = false;
+		TableQuoteState quoteState(m_tableProps.delimiter, m_tableProps.quote);
 		std::string column;
 		int length = static_cast<int>(line.size()) - GetEolLength(line);
 		for (int i = 0; i < length && columnCount <= columnIndex; ++i)
 		{
 			char ch = line[i];
-			if (columnCount == columnIndex && (inQuote || ch != m_tableProps.delimiter))
-				column += ch;
-			if (ch == m_tableProps.quote)
-				inQuote = !inQuote;
-			else if (!inQuote && ch == m_tableProps.delimiter)
+			if (!quoteState.Next(ch) && ch == m_tableProps.delimiter)
 				++columnCount;
+			else if (columnCount == columnIndex)
+				column += ch;
 		}
 		return column;
 	}

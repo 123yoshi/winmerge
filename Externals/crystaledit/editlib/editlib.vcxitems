@@ -82,6 +82,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)ISyntaxParser.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)ITextBuffer.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)LineInfo.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)TableQuoteState.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)cepoint.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)renderers\ccrystalrenderer.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)renderers\ccrystalrendererdirectwrite.h" />

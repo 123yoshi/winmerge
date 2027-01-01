@@ -638,6 +638,9 @@
     <ClCompile Include="..\SubstitutionList\SubstitutionList_test.cpp">
       <PrecompiledHeader>Use</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\TableQuoteState\TableQuoteState_test.cpp">
+      <PrecompiledHeader>Use</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="..\TimeSizeCompare\TimeSizeCompare_test.cpp">
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>

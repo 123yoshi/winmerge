@@ -578,6 +578,57 @@ TEST(FileCompare, UndoRedoNextToGhostLines)
 	dlg.SetFormerResult(nPrevFormerResult);
 }
 
+TEST(FileCompare, Issue3881)
+{
+	MergeCmdLineInfo cmdInfo(_T("WinMergeU.exe /t Table /FileExt csv /new"));
+	theApp.ParseArgsAndDoOpen(cmdInfo, GetMainFrame());
+	CFrameWnd* pFrame = GetMainFrame()->GetActiveFrame();
+	CMergeDoc* pDoc = dynamic_cast<CMergeDoc *>(pFrame->GetActiveDocument());
+	ASSERT_NE(nullptr, pDoc);
+	CMergeEditView *pView = pDoc->GetView(0, 0);
+	auto& buf = *pDoc->m_ptBuf[0];
+	int nEndLine, nEndChar;
+	auto insert = [&](int nLine, const String& str, bool bHistory)
+	{
+		buf.InsertText(pView, nLine, 0, str.c_str(), str.length(), nEndLine, nEndChar, CE_ACTION_UNKNOWN, bHistory);
+	};
+	auto getText = [&]()
+	{
+		CString str;
+		pView->GetTextWithoutEmptys(0, 0, buf.GetLineCount() - 1, 0, str);
+		return String(str);
+	};
+	const String text = _T("1,5\" pipe,a\r\n\"x\r\ny\",6\" pipe,b\r\n3,7\" pipe,c\r\n");
+	insert(0, text, false);
+	buf.SetModified(false);
+	ASSERT_EQ(4, buf.GetLineCount());
+	for (int y = 0; y < 3; ++y)
+		EXPECT_EQ(3, buf.GetColumnCount(y));
+	EXPECT_EQ(_T("5\" pipe"), buf.GetCellText(0, 1));
+	EXPECT_EQ(_T("\"x\r\ny\""), buf.GetCellText(1, 0));
+
+	// Edit the third row, then put a character in front of the quotes around the line break and delete the line break
+	buf.DeleteText(pView, 2, 0, 2, 1);
+	insert(1, _T("p"), true);
+	buf.DeleteText(pView, 1, 3, 1, 5);
+	for (int i = 0; i < 3; ++i)
+		pView->SendMessage(WM_COMMAND, ID_EDIT_UNDO);
+	EXPECT_EQ(text, getText());
+	EXPECT_EQ(4, buf.GetLineCount());
+
+	// Delete from the first row to the third row
+	buf.DeleteText(pView, 0, 2, 2, 2);
+	EXPECT_EQ(_T("1,7\" pipe,c\r\n"), getText());
+	pView->SendMessage(WM_COMMAND, ID_EDIT_UNDO);
+	EXPECT_EQ(text, getText());
+	EXPECT_EQ(4, buf.GetLineCount());
+	pView->SendMessage(WM_COMMAND, ID_EDIT_REDO);
+	EXPECT_EQ(_T("1,7\" pipe,c\r\n"), getText());
+	EXPECT_EQ(2, buf.GetLineCount());
+	buf.SetModified(false);
+	pFrame->PostMessage(WM_CLOSE);
+}
+
 TEST(FileCompare, Issue2702)
 {
 	CMessageBoxDialog dlg(nullptr, IDS_FILESSAME, 0U, 0U, IDS_FILESSAME);

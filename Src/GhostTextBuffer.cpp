@@ -18,6 +18,7 @@
 #include "StdAfx.h"
 #include "GhostTextBuffer.h"
 #include "ccrystaltextview.h"
+#include "TableQuoteState.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -781,18 +782,13 @@ CountEolAndLastLineLength(const CEPoint& ptStartPos, const tchar_t* pszText, siz
 	nEol = 0;
 	if (m_bTableEditing && m_bAllowNewlinesInQuotes)
 	{
-		bool bInQuote = false;
+		TableQuoteState quoteState(m_cFieldDelimiter, m_cFieldEnclosure);
 		const tchar_t* pszLine = m_aLines[ptStartPos.y].GetLine();
 		for (int j = 0; j < ptStartPos.x; ++j)
-		{
-			if (pszLine[j] == m_cFieldEnclosure)
-				bInQuote = !bInQuote;
-		}
+			quoteState.Next(pszLine[j]);
 		for (size_t nTextPos = 0; nTextPos < cchText; ++nTextPos)
 		{
-			if (pszText[nTextPos] == m_cFieldEnclosure)
-				bInQuote = !bInQuote;
-			if (!bInQuote && LineInfo::IsEol(pszText[nTextPos]))
+			if (!quoteState.Next(pszText[nTextPos]) && LineInfo::IsEol(pszText[nTextPos]))
 			{
 				if (nTextPos + 1 < cchText && LineInfo::IsDosEol(&pszText[nTextPos]))
 					++nTextPos;

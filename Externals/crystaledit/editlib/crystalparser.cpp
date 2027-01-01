@@ -17,6 +17,7 @@
 #include "crystalparser.h"
 #include "ccrystaltextview.h"
 #include "ccrystaltextbuffer.h"
+#include "TableQuoteState.h"
 #include "utils/icu.hpp"
 
 #ifdef _DEBUG
@@ -60,12 +61,13 @@ void CCrystalParser::WrapLine( int nLineIndex, int nMaxLineWidth, std::vector<in
 		nMaxLineWidth = m_pTextView->m_pTextBuffer->GetColumnWidth (0);
 		int nMaxBreaks = 0;
 		int nColumn = 0;
-		bool bInQuote = false;
 		const int sep = m_pTextView->m_pTextBuffer->GetFieldDelimiter ();
 		const int quote = m_pTextView->m_pTextBuffer->GetFieldEnclosure ();
+		TableQuoteState quoteState (sep, quote);
 		for (int i = 0; i < nLineLength; )
 		{
 			tchar_t ch = szLine[i];
+			const bool bInQuote = quoteState.Next (ch);
 			int previ = i;
 			int nCharCountPrev = nCharCount;
 
@@ -79,7 +81,6 @@ void CCrystalParser::WrapLine( int nLineIndex, int nMaxLineWidth, std::vector<in
 
 			if (ch == quote)
 			{
-				bInQuote = !bInQuote;
 				nLineCharCount++;
 				nCharCount++;
 			}
